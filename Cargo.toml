@@ -11,6 +11,7 @@ rust-version = "1.87.0"
 members = [
     "crates/notcore",
     "crates/notfiles",
+    "crates/notfiles-cli",
     "crates/notsecrets",
     "crates/nothooks",
     "crates/notnet",
@@ -50,6 +51,8 @@ nothooks    = { path = "crates/nothooks" }
 notnet      = { path = "crates/notnet" }
 notforge    = { path = "crates/notforge" }
 nottools    = { path = "crates/nottools", version = "0.1.0" }
+notfiles-cli = { path = "crates/notfiles-cli" }
+notstrap = { path = "crates/notstrap", version = "^0.1.0" } #unified
 
 [profile.release]
 opt-level = 3

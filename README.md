@@ -67,7 +67,8 @@ notfiles/
 | Crate        | Type      | Does                                                                          |
 | ------------ | --------- | ----------------------------------------------------------------------------- |
 | `notcore`    | lib       | Shared types, config, paths, errors, Reporter trait — no deps on other crates |
-| `notfiles`   | lib + bin | Symlink/copy packages into `$HOME`, track state, adopt/diff/check             |
+| `notfiles`   | lib | Symlink/copy packages into `$HOME`, track state, adopt/diff/check/which |
+| `notfiles-cli` | bin | Installs as the `notfiles` binary. Depends on `notfiles` + `notstrap`; dispatches every subcommand, including `bootstrap` |
 | `notsecrets` | lib       | Multi-provider secret resolution, native age encryption/decryption            |
 | `nothooks`   | lib + bin | Run bootstrap hooks in phases, skip already-run setup hooks                   |
 | `notnet`     | lib       | Tailscale integration, Yubikey identity source                                |
@@ -330,7 +331,7 @@ Migration is gradual — shell scripts are replaced as Rust equivalents ship:
 | ------------ | --------------------------------------------- |
 | `pj dot`     | `notfiles` (symlink engine)                   |
 | `pj doctor`  | `notstrap` prerequisites check                |
-| `pj sync`    | `notstrap run`                                |
+| `pj sync`    | `notfiles bootstrap` (delegates to `notstrap::run`) |
 | `pj secret`  | `notsecrets`                                  |
 | `pj cache`   | planned `notcache` or Cargo workspace tooling |
 | `pj tui`     | planned TUI layer on `notstrap`               |
