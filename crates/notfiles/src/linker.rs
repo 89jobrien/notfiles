@@ -128,6 +128,19 @@ pub fn link_package(
                 source: &source_display,
                 reason: "already linked",
             });
+            // Record the entry anyway: the link is correct, but state may still
+            // hold a source from an old checkout location, which would make a
+            // later unlink refuse to remove it. Drop stale entries for this
+            // target first, since add_entry only dedupes on source and target.
+            let target_key = target.to_string_lossy().to_string();
+            state.entries.retain(|e| e.target != target_key);
+            state.add_entry(StateEntry {
+                package: package.to_string(),
+                source: source.to_string_lossy().to_string(),
+                target: target.to_string_lossy().to_string(),
+                method,
+                linked_at: Utc::now().to_rfc3339(),
+            });
             result.skipped += 1;
             continue;
         }
@@ -730,5 +743,35 @@ mod tests {
 
         assert_eq!(second.skipped, 1);
         assert_eq!(second.linked, 0);
+    }
+
+    #[test]
+    fn relinking_correct_symlink_refreshes_stale_state_source() {
+        let fs = store();
+        let (first, mut state) = link(&fs, "git", &opts(false, false, false));
+        first.unwrap();
+        for entry in &mut state.entries {
+            entry.source = "/old/checkout/git/.gitconfig".to_string();
+        }
+
+        link_package(
+            Path::new(DOTFILES),
+            &config(),
+            &mut state,
+            "git",
+            &opts(false, false, false),
+            &fs,
+            &SilentReporter,
+        )
+        .unwrap();
+
+        let entry = state
+            .entries
+            .iter()
+            .find(|e| e.target == "/home/test/.gitconfig")
+            .expect("gitconfig entry");
+        assert!(entry.source.starts_with(DOTFILES));
+        assert!(entry.source.ends_with(".gitconfig"));
+        assert_eq!(state.entries.len(), 1, "stale duplicate left behind");
     }
 }
