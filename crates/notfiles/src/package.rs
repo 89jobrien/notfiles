@@ -20,9 +20,10 @@ pub fn discover_packages_filtered_with_store(
     config: &Config,
     fs: &dyn FileStore,
 ) -> Result<Vec<String>, NotfilesError> {
+    let root = config.package_root(dotfiles_dir);
     let all = match config.declared_packages() {
-        Some(declared) => validate_declared_packages(dotfiles_dir, &declared, fs)?,
-        None => discover_packages_with_store(dotfiles_dir, fs)?,
+        Some(declared) => validate_declared_packages(&root, &declared, fs)?,
+        None => discover_packages_with_store(&root, fs)?,
     };
     let filtered: Vec<String> = if let Some(include) = config.included_packages() {
         all.into_iter()
@@ -42,15 +43,15 @@ pub fn discover_packages_filtered_with_store(
 }
 
 /// Check that every declared package is an existing directory under the
-/// dotfiles dir. Typos get a `did you mean` suggestion.
+/// package root. Typos get a `did you mean` suggestion.
 fn validate_declared_packages(
-    dotfiles_dir: &Path,
+    package_root: &Path,
     declared: &[&str],
     fs: &dyn FileStore,
 ) -> Result<Vec<String>, NotfilesError> {
     let mut out = Vec::with_capacity(declared.len());
     for name in declared {
-        let path = dotfiles_dir.join(name);
+        let path = package_root.join(name);
         if fs.is_dir(&path) {
             out.push((*name).to_string());
         } else if fs.exists(&path) {
@@ -58,7 +59,7 @@ fn validate_declared_packages(
                 "declared package '{name}' is not a directory"
             )));
         } else {
-            let on_disk = discover_packages_with_store(dotfiles_dir, fs).unwrap_or_default();
+            let on_disk = discover_packages_with_store(package_root, fs).unwrap_or_default();
             let refs: Vec<&str> = on_disk.iter().map(|s| s.as_str()).collect();
             let msg = match notcore::suggest_package(name, &refs) {
                 Some(s) => format!("{name} (did you mean '{s}'?)"),
@@ -309,6 +310,15 @@ exclude = ["scripts", "docs"]
         let pkgs = discover_packages_filtered_with_store(Path::new("/repo"), &config, &store)
             .expect("should resolve");
         assert_eq!(pkgs, vec!["git", "zsh"]);
+    }
+
+    #[test]
+    fn test_declared_packages_resolve_under_packages_dir() {
+        let store = mem_repo(&["packages", "packages/git", "scripts"]);
+        let config = cfg("packages_dir = \"packages\"\npackages = [\"git\"]");
+        let pkgs = discover_packages_filtered_with_store(Path::new("/repo"), &config, &store)
+            .expect("should resolve");
+        assert_eq!(pkgs, vec!["git"]);
     }
 
     #[test]

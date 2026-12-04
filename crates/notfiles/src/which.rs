@@ -113,7 +113,7 @@ pub fn which(
         } else {
             lexical_clean(&target.parent().unwrap_or(target).join(&link))
         };
-        if let Ok(relative) = resolved.strip_prefix(dotfiles_dir)
+        if let Ok(relative) = resolved.strip_prefix(config.package_root(dotfiles_dir))
             && let Some(first) = relative.components().next()
         {
             let package = first.as_os_str().to_string_lossy().to_string();
@@ -140,7 +140,7 @@ pub fn which(
         let Ok(relative) = target.strip_prefix(&target_base) else {
             continue;
         };
-        let package_dir = dotfiles_dir.join(&package);
+        let package_dir = config.package_root(dotfiles_dir).join(&package);
         let Ok(files) = collect_files_with_store(&package_dir, config, &package, fs) else {
             continue;
         };

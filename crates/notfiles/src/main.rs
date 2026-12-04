@@ -91,7 +91,6 @@ fn main() -> Result<()> {
         Command::Unlink { packages } => {
             let fs = &adapters::FileStoreImpl;
             let config = Config::load(&dotfiles_dir)?;
-            let _ = &config; // loaded but not needed for unlink
             let mut state = State::load(&dotfiles_dir, fs)?;
             let pkgs = if packages.is_empty() {
                 state
@@ -103,10 +102,12 @@ fn main() -> Result<()> {
                     .collect::<Vec<_>>()
             } else {
                 // Validate requested packages exist in state
-                let _ = resolve_packages_with_store(&dotfiles_dir, &packages, fs).or_else(|_| {
-                    // Package dir might be gone but state entries exist — that's fine for unlink
-                    Ok::<Vec<String>, anyhow::Error>(packages.clone())
-                });
+                let _ =
+                    resolve_packages_with_store(&config.package_root(&dotfiles_dir), &packages, fs)
+                        .or_else(|_| {
+                            // Package dir might be gone but state entries exist — that's fine for unlink
+                            Ok::<Vec<String>, anyhow::Error>(packages.clone())
+                        });
                 packages
             };
             let opts = LinkOptions {
@@ -124,7 +125,15 @@ fn main() -> Result<()> {
                 if cli.verbose || cli.dry_run {
                     println!("Unlinking {pkg}...");
                 }
-                linker::unlink_package(&dotfiles_dir, &mut state, pkg, &opts, fs, &*reporter)?;
+                linker::unlink_package(
+                    &dotfiles_dir,
+                    &config,
+                    &mut state,
+                    pkg,
+                    &opts,
+                    fs,
+                    &*reporter,
+                )?;
             }
 
             if !cli.dry_run {
@@ -153,8 +162,11 @@ fn main() -> Result<()> {
 
             if cli.json {
                 let skipped: Vec<String> = {
-                    let all_unfiltered =
-                        notfiles::package::resolve_packages_with_store(&dotfiles_dir, &[], fs)?;
+                    let all_unfiltered = notfiles::package::resolve_packages_with_store(
+                        &config.package_root(&dotfiles_dir),
+                        &[],
+                        fs,
+                    )?;
                     all_unfiltered
                         .into_iter()
                         .filter(|p| !all.contains(p))

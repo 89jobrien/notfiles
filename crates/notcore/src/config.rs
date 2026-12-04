@@ -1,7 +1,7 @@
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
 use crate::NotfilesError;
 
@@ -33,6 +33,11 @@ pub struct Defaults {
     /// `exclude` and `include` still apply on top of either mode.
     #[serde(default)]
     pub packages: Vec<String>,
+    /// Directory, relative to the dotfiles root, that holds the package
+    /// directories. When unset, packages sit at the top level of the repo.
+    /// With `packages_dir = "packages"`, package `git` lives at `packages/git`.
+    #[serde(default)]
+    pub packages_dir: Option<String>,
 }
 
 impl Default for Defaults {
@@ -43,6 +48,7 @@ impl Default for Defaults {
             include: Vec::new(),
             exclude: Vec::new(),
             packages: Vec::new(),
+            packages_dir: None,
         }
     }
 }
@@ -149,6 +155,15 @@ impl Config {
         }
     }
 
+    /// Directory that contains the package directories: the dotfiles root, or
+    /// `<root>/<packages_dir>` when `packages_dir` is configured.
+    pub fn package_root(&self, dotfiles_dir: &Path) -> PathBuf {
+        match self.defaults.packages_dir.as_deref() {
+            Some(dir) => dotfiles_dir.join(dir),
+            None => dotfiles_dir.to_path_buf(),
+        }
+    }
+
     /// Returns the explicitly declared package list (sorted), or None when
     /// the config relies on auto-discovery.
     pub fn declared_packages(&self) -> Option<Vec<&str>> {
@@ -184,6 +199,18 @@ impl Config {
             if bad {
                 return Err(NotfilesError::Validation(format!(
                     "invalid package name {name:?} in `packages`: must be a single top-level directory name"
+                )));
+            }
+        }
+        if let Some(dir) = &self.defaults.packages_dir {
+            // Every component must be a normal name, so the directory cannot be
+            // absolute, empty, `.`, or escape the dotfiles root with `..`.
+            let normal_only = Path::new(dir)
+                .components()
+                .all(|c| matches!(c, Component::Normal(_)));
+            if dir.is_empty() || !normal_only {
+                return Err(NotfilesError::Validation(format!(
+                    "invalid `packages_dir` {dir:?}: must be a relative path inside the dotfiles directory"
                 )));
             }
         }
@@ -337,6 +364,32 @@ exclude = ["scripts"]
             toml::from_str("[defaults]\npackages = [\"git\"]\nexclude = [\"git\"]\n")
                 .expect("from_str should succeed");
         assert!(config.validate().is_ok());
+    }
+
+    #[test]
+    fn test_package_root_defaults_to_dotfiles_dir() {
+        let root = Path::new("/dots");
+        assert_eq!(Config::default().package_root(root), PathBuf::from("/dots"));
+    }
+
+    #[test]
+    fn test_package_root_uses_packages_dir() {
+        let config: Config = toml::from_str("[defaults]\npackages_dir = \"packages\"\n")
+            .expect("from_str should succeed");
+        assert_eq!(
+            config.package_root(Path::new("/dots")),
+            PathBuf::from("/dots/packages")
+        );
+        assert!(config.validate().is_ok());
+    }
+
+    #[test]
+    fn test_packages_dir_rejects_escapes_and_absolute_paths() {
+        for bad in ["", "/etc", "../outside", "packages/../x", "."] {
+            let config: Config = toml::from_str(&format!("[defaults]\npackages_dir = \"{bad}\"\n"))
+                .expect("from_str should succeed");
+            assert!(config.validate().is_err(), "{bad:?} should be rejected");
+        }
     }
 
     #[test]
