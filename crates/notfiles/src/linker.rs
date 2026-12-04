@@ -100,7 +100,7 @@ pub fn link_package(
     fs: &dyn FileStore,
     reporter: &dyn Reporter,
 ) -> Result<LinkResult, NotfilesError> {
-    let package_dir = dotfiles_dir.join(package);
+    let package_dir = config.package_root(dotfiles_dir).join(package);
     let method = config.method_for(package);
     let target_base = expand_tilde(config.target_for(package))?;
     let files = collect_files_with_store(&package_dir, config, package, fs)?;
@@ -267,15 +267,16 @@ pub fn link_package(
 
 pub fn unlink_package(
     dotfiles_dir: &Path,
+    config: &Config,
     state: &mut State,
     package: &str,
     opts: &LinkOptions,
     fs: &dyn FileStore,
     reporter: &dyn Reporter,
 ) -> Result<(), NotfilesError> {
-    // Validate the package: it must either exist as a directory in dotfiles_dir
-    // or have entries in state.  A name that satisfies neither is a user error.
-    let package_dir = dotfiles_dir.join(package);
+    // Validate the package: it must either exist as a directory in the package
+    // root or have entries in state.  A name that satisfies neither is a user error.
+    let package_dir = config.package_root(dotfiles_dir).join(package);
     let has_state_entries = !state.entries_for_package(package).is_empty();
     if !fs.is_dir(&package_dir) && !has_state_entries {
         return Err(NotfilesError::PackageNotFound {
@@ -400,7 +401,7 @@ pub fn adopt_files(
     fs: &dyn FileStore,
     reporter: &dyn Reporter,
 ) -> Result<LinkResult, NotfilesError> {
-    let package_dir = dotfiles_dir.join(package);
+    let package_dir = config.package_root(dotfiles_dir).join(package);
     let target_base = expand_tilde(config.target_for(package))?;
     let mut result = LinkResult {
         package: package.to_string(),
