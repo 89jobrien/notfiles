@@ -1,0 +1,31 @@
+[package]
+name = "notinsights"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+repository.workspace = true
+description = "Aggregate Vector telemetry and render the /insights report as standalone HTML"
+
+[lib]
+name = "notinsights"
+path = "src/lib.rs"
+
+[[bin]]
+name = "vector-analyze"
+path = "src/bin/vector-analyze.rs"
+
+[[bin]]
+name = "render-insights"
+path = "src/bin/render-insights.rs"
+
+[dependencies]
+anyhow     = { workspace = true }
+chrono     = { workspace = true }
+clap       = { workspace = true }
+dirs       = { workspace = true }
+flate2     = { workspace = true }
+serde      = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

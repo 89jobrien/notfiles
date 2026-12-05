@@ -17,6 +17,7 @@ members = [
     "crates/notgraph",
     "crates/nottools",
     "crates/notforge",
+    "crates/notinsights",
     "tests/integration",
 ]
 exclude = ["fuzz"]
@@ -29,6 +30,7 @@ clap        = { version = "4", features = ["derive"] }
 clap_complete = "4"
 chrono      = { version = "0.4", default-features = false, features = ["clock"] }
 dirs        = "6"
+flate2      = "1"
 globset     = "0.4"
 serde       = { version = "1", features = ["derive"] }
 serde_json  = "1"

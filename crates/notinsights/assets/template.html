@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Claude Code Insights</title>
+<style>
+  :root {
+    --bg: #fafaf7; --fg: #1d1d1b; --muted: #6b6b66; --card: #ffffff;
+    --line: #e4e2dc; --accent: #2f6f5e; --warn: #a4452c; --code: #f1f0ec;
+    --badge-bg: #e6f2ee; --badge-fg: #245a4b; --partial-bg: #f6efd9; --partial-fg: #7a5b00;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #17181a; --fg: #e8e8e4; --muted: #9a9a94; --card: #202225;
+      --line: #34363a; --accent: #6fbfa6; --warn: #e08a6d; --code: #26282c;
+      --badge-bg: #1f3a33; --badge-fg: #9fe0c8; --partial-bg: #3d3416; --partial-fg: #f0d98a;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { font: 15px/1.55 system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--fg); margin: 0; }
+  main { max-width: 980px; margin: 0 auto; padding: 40px 24px 80px; }
+  h1 { font-size: 28px; margin: 0 0 4px; }
+  h2 { font-size: 20px; border-bottom: 1px solid var(--line); padding-bottom: 6px; margin: 40px 0 12px; }
+  h3 { font-size: 16px; margin: 18px 0 6px; }
+  .sub { color: var(--muted); margin: 4px 0; }
+  .warn { color: var(--warn); }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin: 20px 0; }
+  .stat { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
+  .stat .v { font-size: 22px; font-weight: 600; }
+  .stat .l { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px 18px; margin: 12px 0; }
+  .card h3 { margin-top: 0; }
+  .key { border-left: 3px solid var(--accent); padding: 8px 14px; margin: 14px 0; background: var(--card); }
+  pre { background: var(--code); padding: 12px; border-radius: 6px; overflow-x: auto; white-space: pre-wrap; font-size: 13px; }
+  ul { padding-left: 20px; }
+  .badge { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 999px; background: var(--badge-bg); color: var(--badge-fg); margin-left: 8px; vertical-align: middle; }
+  .badge.partial { background: var(--partial-bg); color: var(--partial-fg); }
+  .impl { font-size: 13px; color: var(--muted); margin: 4px 0 8px; }
+  .tgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  @media (max-width: 720px) { .tgrid { grid-template-columns: 1fr; } }
+  .tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .tbl th, .tbl td { border-bottom: 1px solid var(--line); padding: 4px 6px; text-align: left; }
+  .tbl .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .bar-row { display: grid; grid-template-columns: 1fr 2fr 56px; gap: 8px; align-items: center; font-size: 13px; margin: 6px 0; }
+  .bar-track { background: var(--line); border-radius: 4px; height: 10px; overflow: hidden; }
+  .bar-fill { background: var(--accent); height: 100%; }
+  .bar-row .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .cache-badge { font-size: 26px; font-weight: 600; color: var(--accent); margin-right: 6px; }
+  .hour-chart { display: grid; grid-template-columns: repeat(24, 1fr); gap: 2px; height: 120px; margin-top: 10px; }
+  .hour-col { height: 100%; display: flex; align-items: flex-end; }
+  .hour-bar { width: 100%; background: var(--accent); min-height: 1px; border-radius: 2px 2px 0 0; }
+  .hour-labels { display: grid; grid-template-columns: repeat(24, 1fr); gap: 2px; font-size: 10px; color: var(--muted); text-align: center; }
+</style>
+</head>
+<body>
+<main id="root"></main>
+<script>
+"use strict";
+
+// Placeholders below are replaced by render-insights.rs. Left as null if the
+// template is opened directly.
+const INSIGHTS = /*__INSIGHTS_DATA__*/null;
+const TELEMETRY = /*__TELEMETRY_DATA__*/null;
+
+function el(tag, attrs, children) {
+  const node = document.createElement(tag);
+  if (attrs) {
+    for (const [k, v] of Object.entries(attrs)) {
+      node.setAttribute(k, v);
+    }
+  }
+  for (const c of [].concat(children ?? [])) {
+    if (c === null || c === undefined || c === false) continue;
+    node.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+  return node;
+}
+
+function fmt(n) { return Number(n).toLocaleString("en-US"); }
+function pad(h) { return String(h).padStart(2, "0"); }
+function clampPct(p) { return Math.max(0, Math.min(100, Number(p) || 0)); }
+
+function isPartial(note) { return /^partially/i.test(note); }
+
+function badgeFor(item) {
+  const note = item && item._implemented;
+  if (!note) return null;
+  return isPartial(note)
+    ? el("span", { class: "badge partial" }, "Partially implemented")
+    : el("span", { class: "badge" }, "Already implemented");
+}
+
+function implNote(item) {
+  const note = item && item._implemented;
+  if (!note) return null;
+  return el("p", { class: "impl" }, note);
+}
+
+function heading(level, text, item) {
+  return el(level, null, [text, " ", badgeFor(item)]);
+}
+
+function labeled(label, text) {
+  return el("p", null, [el("strong", null, `${label}: `), text]);
+}
+
+function list(items) {
+  return el("ul", null, (items || []).map((i) => el("li", null, i)));
+}
+
+function pre(text) {
+  return text ? el("pre", null, text) : null;
+}
+
+function section(id, title, children) {
+  const attrs = id ? { id } : null;
+  return el("section", attrs, [el("h2", null, title), ...[].concat(children)]);
+}
+
+function card(title, children) {
+  return el("div", { class: "card" }, [el("h3", null, title), ...[].concat(children)]);
+}
+
+function table(headers, rows) {
+  return el("table", { class: "tbl" }, [
+    el("thead", null, el("tr", null, headers.map((h, i) =>
+      el("th", i > 0 ? { class: "num" } : null, h)))),
+    el("tbody", null, rows.map((r) => el("tr", null, r.map((c, i) =>
+      el("td", i > 0 ? { class: "num" } : null, typeof c === "number" ? fmt(c) : String(c)))))),
+  ]);
+}
+
+function bars(items) {
+  if (!items || items.length === 0) return el("p", { class: "sub" }, "No data.");
+  return items.map((it) => el("div", { class: "bar-row" }, [
+    el("span", null, it.name),
+    el("div", { class: "bar-track" }, el("div", { class: "bar-fill", style: `width: ${clampPct(it.pct)}%` })),
+    el("span", { class: "num" }, `${it.pct}%`),
+  ]));
+}
+
+function hourChart(hourly) {
+  const max = Math.max(1, ...hourly);
+  return [
+    el("div", { class: "hour-chart" }, hourly.map((n, h) =>
+      el("div", { class: "hour-col" }, el("div", {
+        class: "hour-bar",
+        style: `height: ${((n / max) * 100).toFixed(1)}%`,
+        title: `${pad(h)}:00 - ${fmt(n)} events`,
+      })))),
+    el("div", { class: "hour-labels" }, hourly.map((_, h) =>
+      el("span", null, h % 3 === 0 ? pad(h) : ""))),
+  ];
+}
+
+function header() {
+  return [
+    el("h1", null, "Claude Code Insights"),
+    el("p", { class: "sub" }, INSIGHTS._subtitle || ""),
+    el("div", { class: "stats" }, (INSIGHTS._stats || []).map((s) =>
+      el("div", { class: "stat" }, [el("div", { class: "v" }, s.value), el("div", { class: "l" }, s.label)]))),
+  ];
+}
+
+function atAGlance() {
+  const g = INSIGHTS.at_a_glance;
+  return section(null, "At a Glance", [
+    labeled("What's working", g.whats_working),
+    labeled("What's hindering", g.whats_hindering),
+    labeled("Quick wins", g.quick_wins),
+    labeled("Ambitious workflows", g.ambitious_workflows),
+  ]);
+}
+
+function telemetrySection() {
+  if (!TELEMETRY) {
+    return section("telemetry", "Vector Log Enrichment", [
+      el("p", { class: "warn" }, "Telemetry unavailable: no vector log data for this date range."),
+    ]);
+  }
+  const t = TELEMETRY.tokens;
+  const skipped = TELEMETRY.files_skipped || [];
+  const body = [
+    el("p", { class: "sub" }, `${TELEMETRY.date_range.from} to ${TELEMETRY.date_range.to}: ${fmt(TELEMETRY.events)} events from ${TELEMETRY.files_read.length} file(s). Tool calls: ${fmt(TELEMETRY.tool_calls_total)}.`),
+    el("div", { class: "tgrid" }, [
+      card("Token economy", [
+        el("p", null, [el("span", { class: "cache-badge" }, `${t.cache_hit_rate_pct}%`), "cache hit rate"]),
+        table(["Metric", "Tokens"], [
+          ["Total", t.total],
+          ["Input", t.input],
+          ["Output", t.output],
+          ["Cache creation", t.cache_creation],
+          ["Cache read", t.cache_read],
+        ]),
+      ]),
+      card("Model split (assistant events)", bars(TELEMETRY.models)),
+      card("Project heatmap (share of events)", table(["Project", "Events", "Share"],
+        TELEMETRY.projects.map((p) => [p.name, p.count, `${p.pct}%`]))),
+      card("Tool usage (share of tool calls)", table(["Tool", "Calls", "Share"],
+        TELEMETRY.tools.map((p) => [p.name, p.count, `${p.pct}%`]))),
+      card("Permission modes", table(["Mode", "Events", "Share"],
+        TELEMETRY.permission_modes.map((p) => [p.name, p.count, `${p.pct}%`]))),
+      card("Branches", table(["Branch", "Events", "Share"],
+        TELEMETRY.branches.map((p) => [p.name, p.count, `${p.pct}%`]))),
+    ]),
+    card("Activity by local hour", [
+      ...hourChart(TELEMETRY.hourly),
+      el("p", { class: "sub" }, `Peak ${pad(TELEMETRY.peak_hour)}:00, quietest ${pad(TELEMETRY.low_hour)}:00.`),
+    ]),
+  ];
+  if (skipped.length > 0) {
+    body.push(card("Skipped inputs", [
+      el("p", { class: "warn" }, `${skipped.length} file(s) could not be fully read.`),
+      list(skipped.map((s) => `${s.file}: ${s.reason}`)),
+    ]));
+  }
+  return section("telemetry", "Vector Log Enrichment", body);
+}
+
+function interactionStyle() {
+  const s = INSIGHTS.interaction_style;
+  return section(null, "How You Use Claude Code", [
+    el("p", null, s.narrative),
+    el("div", { class: "key" }, labeled("Key pattern", s.key_pattern)),
+  ]);
+}
+
+function projectAreas() {
+  return section(null, "What You Work On", INSIGHTS.project_areas.areas.map((a) =>
+    card(`${a.name} (${a.session_count} sessions)`, el("p", null, a.description))));
+}
+
+function whatWorks() {
+  const w = INSIGHTS.what_works;
+  return section(null, "Impressive Things You Did", [
+    el("p", null, w.intro),
+    ...w.impressive_workflows.map((f) => el("div", null, [
+      el("h3", null, f.title),
+      el("p", null, f.description),
+    ])),
+  ]);
+}
+
+function friction() {
+  const f = INSIGHTS.friction_analysis;
+  return section(null, "Where Things Go Wrong", [
+    el("p", null, f.intro),
+    ...f.categories.map((c) => el("div", null, [
+      el("h3", null, c.category),
+      el("p", null, c.description),
+      list(c.examples),
+    ])),
+  ]);
+}
+
+function suggestions() {
+  const s = INSIGHTS.suggestions;
+  const blocks = [];
+  blocks.push(el("h2", null, "Suggested CLAUDE.md Additions"));
+  for (const item of s.claude_md_additions || []) {
+    blocks.push(el("div", { class: "card" }, [
+      heading("h3", item.addition, item),
+      implNote(item),
+      el("p", null, [el("strong", null, "Why: "), item.why]),
+      pre(item.prompt_scaffold),
+    ]));
+  }
+  blocks.push(el("h2", null, "Features to Try"));
+  for (const item of s.features_to_try || []) {
+    blocks.push(el("div", { class: "card" }, [
+      heading("h3", item.feature, item),
+      implNote(item),
+      el("p", { class: "sub" }, item.one_liner),
+      el("p", null, item.why_for_you),
+      pre(item.example_code),
+    ]));
+  }
+  blocks.push(el("h2", null, "Usage Patterns to Adopt"));
+  for (const item of s.usage_patterns || []) {
+    blocks.push(el("div", { class: "card" }, [
+      heading("h3", item.title, item),
+      implNote(item),
+      el("p", null, item.suggestion),
+      el("p", null, item.detail),
+      pre(item.copyable_prompt),
+    ]));
+  }
+  return blocks;
+}
+
+function horizon() {
+  const h = INSIGHTS.on_the_horizon;
+  return section(null, "On the Horizon", [
+    el("p", null, h.intro),
+    ...h.opportunities.map((o) => el("div", { class: "card" }, [
+      heading("h3", o.title, o),
+      implNote(o),
+      el("p", null, o.whats_possible),
+      o.how_to_try ? el("p", null, labeled("How to try", o.how_to_try)) : null,
+      pre(o.copyable_prompt),
+    ])),
+  ]);
+}
+
+function funEnding() {
+  const f = INSIGHTS.fun_ending;
+  return section(null, "Session of the Month", [
+    el("div", { class: "key" }, [el("strong", null, f.headline), " ", f.detail]),
+  ]);
+}
+
+function render() {
+  const root = document.getElementById("root");
+  if (!INSIGHTS) {
+    root.append(el("p", { class: "warn" }, "No insights data was injected into this page."));
+    return;
+  }
+  root.append(
+    ...header(),
+    atAGlance(),
+    telemetrySection(),
+    interactionStyle(),
+    projectAreas(),
+    whatWorks(),
+    friction(),
+    ...suggestions(),
+    horizon(),
+    funEnding(),
+  );
+}
+
+render();
+</script>
+</body>
+</html>
