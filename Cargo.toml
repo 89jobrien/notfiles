@@ -42,13 +42,13 @@ rpassword   = "7"
 tempfile    = "3"
 proptest    = "1"
 assert_fs   = "1"
-notcore     = { path = "crates/notcore" }
-notfiles    = { path = "crates/notfiles" }
+notcore     = { path = "crates/notcore", version = "0.1.0" }
+notfiles    = { path = "crates/notfiles", version = "0.1.0" }
 notsecrets  = { path = "crates/notsecrets" }
 nothooks    = { path = "crates/nothooks" }
 notnet      = { path = "crates/notnet" }
 notforge    = { path = "crates/notforge" }
-nottools    = { path = "crates/nottools" }
+nottools    = { path = "crates/nottools", version = "0.1.0" }
 
 [profile.release]
 opt-level = 3
