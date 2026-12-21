@@ -121,12 +121,6 @@ pub enum Command {
         files: Vec<String>,
     },
 
-    /// Reverse lookup: find which package/source a managed path came from
-    Which {
-        /// Target path to resolve (e.g. ~/.gitconfig)
-        path: PathBuf,
-    },
-
     /// Bootstrap a new machine: clone dotfiles, resolve secrets, link, run hooks
     Bootstrap {
         /// Path to notstrap.toml config
@@ -144,5 +138,9 @@ pub enum Command {
         /// Path to dotfiles directory (default: ~/dotfiles, per notstrap.toml)
         #[arg(long)]
         dotfiles: Option<PathBuf>,
+
+        /// Skip prompts: tell hooks not to prompt (NOTSTRAP_YES=1)
+        #[arg(long)]
+        yes: bool,
     },
 }

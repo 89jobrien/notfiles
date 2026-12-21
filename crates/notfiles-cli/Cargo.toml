@@ -20,7 +20,10 @@ clap_complete = { workspace = true }
 notcore  = { workspace = true }
 notfiles = { workspace = true }
 notstrap = { workspace = true }
+nottools = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]
+assert_fs = { workspace = true }
+proptest = { workspace = true }
 tempfile = { workspace = true }

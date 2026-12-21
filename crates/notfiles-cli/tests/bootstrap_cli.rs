@@ -1,7 +1,11 @@
 use std::process::Command;
 
 fn notfiles_bin() -> std::path::PathBuf {
-    // Built by `cargo test`
+    // Cargo sets CARGO_BIN_EXE_<name> for integration tests when the
+    // package defines a binary target; fall back to the sibling layout.
+    if let Ok(p) = std::env::var("CARGO_BIN_EXE_notfiles") {
+        return std::path::PathBuf::from(p);
+    }
     let mut path = std::env::current_exe().unwrap();
     path.pop(); // remove test binary name
     path.pop(); // remove `deps`

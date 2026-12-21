@@ -25,15 +25,28 @@ fn main() -> Result<()> {
         force,
         key_file,
         dotfiles,
+        yes,
     } = cli.command
     {
+        use std::io::IsTerminal;
+        // No prompts without a terminal either: bootstrap stays scriptable.
+        let interactive = !yes && std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+        let prompter: Option<Box<dyn notstrap::prompt::Prompter>> = if interactive {
+            Some(Box::new(notstrap::prompt::LinePrompter::stdio()))
+        } else {
+            None
+        };
         let opts = notstrap::BootstrapOptions {
             config,
             force,
             key_file,
             dotfiles,
-            tailscale: None,
+            tailscale: None, // defer to [tailscale] section in config (if present)
             check_prereqs: Some(Box::new(notstrap::prereqs::check_prerequisites)),
+            reconcile_tools: Some(Box::new(notstrap::tools::reconcile_system)),
+            git: Box::new(notstrap::repo::SystemGit),
+            prompter,
+            assume_yes: yes,
             secrets_config: None,
         };
         let report = notstrap::run(opts)?;
@@ -312,22 +325,6 @@ fn main() -> Result<()> {
                     status::print_status_json(pkg, &entries);
                 } else {
                     status::print_status(pkg, &entries);
-                }
-            }
-        }
-        Command::Which { path } => {
-            let fs = &adapters::FileStoreImpl;
-            let state = State::load(&dotfiles_dir, fs)?;
-            match notfiles::which::locate(&path, &dotfiles_dir, &state, fs) {
-                Some(result) => {
-                    if cli.json {
-                        notfiles::which::print_which_json(&result);
-                    } else {
-                        notfiles::which::print_which(&result);
-                    }
-                }
-                None => {
-                    anyhow::bail!("{} is not managed by notfiles", path.display());
                 }
             }
         }
