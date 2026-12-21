@@ -5,11 +5,13 @@ homepage = "https://github.com/89jobrien/notfiles"
 keywords = ["dotfiles", "symlink", "stow", "config"]
 categories = ["command-line-utilities", "filesystem"]
 readme = "README.md"
+rust-version = "1.87.0"
 
 [workspace]
 members = [
     "crates/notcore",
     "crates/notfiles",
+    "crates/notfiles-cli",
     "crates/notsecrets",
     "crates/nothooks",
     "crates/notnet",
@@ -44,11 +46,13 @@ proptest    = "1"
 assert_fs   = "1"
 notcore     = { path = "crates/notcore", version = "0.1.0" }
 notfiles    = { path = "crates/notfiles", version = "0.1.0" }
+notfiles-cli = { path = "crates/notfiles-cli" }
 notsecrets  = { path = "crates/notsecrets" }
 nothooks    = { path = "crates/nothooks" }
 notnet      = { path = "crates/notnet" }
 notforge    = { path = "crates/notforge" }
 nottools    = { path = "crates/nottools", version = "0.1.0" }
+notstrap    = { path = "crates/notstrap", version = "0.1.0" }
 
 [profile.release]
 opt-level = 3

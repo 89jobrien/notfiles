@@ -66,6 +66,11 @@ fn default_ignore() -> Vec<String> {
         "notfiles.toml".to_string(),
         ".notfiles-state.toml".to_string(),
         ".nothooks-state.toml".to_string(),
+        "target".to_string(),
+        ".venv".to_string(),
+        "venv".to_string(),
+        "node_modules".to_string(),
+        "__pycache__".to_string(),
     ]
 }
 
@@ -115,19 +120,40 @@ where
     toml::from_str(&content).map_err(|err| parse_error(path, err))
 }
 
+/// Returns the default config path: `~/.config/notfiles/notfiles.toml`.
+pub fn default_config_path() -> PathBuf {
+    dirs::config_dir()
+        .unwrap_or_else(|| PathBuf::from("~/.config"))
+        .join("notfiles")
+        .join("notfiles.toml")
+}
+
+/// Returns the default dotfiles directory: `~/.notfiles`.
+pub fn default_dotfiles_dir() -> PathBuf {
+    dirs::home_dir()
+        .unwrap_or_else(|| PathBuf::from("~"))
+        .join(".notfiles")
+}
+
 impl Config {
-    pub fn load(dotfiles_dir: &Path) -> Result<Self, NotfilesError> {
-        let config_path = dotfiles_dir.join("notfiles.toml");
+    /// Load config from an explicit path. Returns `Config::default()` if the file does not exist.
+    pub fn load_from(config_path: &Path) -> Result<Self, NotfilesError> {
         if !config_path.exists() {
             return Ok(Config::default());
         }
-        let content = std::fs::read_to_string(&config_path).map_err(|e| {
+        let content = std::fs::read_to_string(config_path).map_err(|e| {
             NotfilesError::Config(format!("reading {}: {e}", config_path.display()))
         })?;
         let config: Config = toml::from_str(&content).map_err(|e| {
             NotfilesError::Config(format!("parsing {}: {e}", config_path.display()))
         })?;
         Ok(config)
+    }
+
+    /// Load config from `<dotfiles_dir>/notfiles.toml` (legacy location).
+    /// Prefer [`Config::load_from`] with an explicit path in new call sites.
+    pub fn load(dotfiles_dir: &Path) -> Result<Self, NotfilesError> {
+        Self::load_from(&dotfiles_dir.join("notfiles.toml"))
     }
 
     pub fn method_for(&self, package: &str) -> Method {
@@ -262,10 +288,16 @@ pub fn suggest_package<'a>(name: &str, available: &[&'a str]) -> Option<&'a str>
         .map(|(name, _)| name)
 }
 
-pub fn starter_toml() -> &'static str {
-    r#"[defaults]
+pub fn starter_toml() -> String {
+    let ignore_list = default_ignore()
+        .iter()
+        .map(|entry| format!("{entry:?}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        r#"[defaults]
 target = "~"
-ignore = [".git", ".DS_Store", "README.md", "LICENSE", "notfiles.toml", ".notfiles-state.toml", ".nothooks-state.toml"]
+ignore = [{ignore_list}]
 
 # Explicit package list: only these top-level directories are linked.
 # packages = ["git", "zsh"]
@@ -277,6 +309,7 @@ ignore = [".git", ".DS_Store", "README.md", "LICENSE", "notfiles.toml", ".notfil
 # [packages.scripts]
 # target = "~/bin"
 "#
+    )
 }
 
 #[cfg(test)]
@@ -294,6 +327,28 @@ mod tests {
         assert!(config.defaults.ignore.contains(&".git".to_string()));
         assert_eq!(config.method_for("anything"), Method::Symlink);
         assert_eq!(config.target_for("anything"), "~");
+    }
+
+    #[test]
+    fn test_default_ignore_includes_build_dirs_and_venvs() {
+        let ignore = default_ignore();
+        for entry in ["target", ".venv", "venv", "node_modules", "__pycache__"] {
+            assert!(
+                ignore.contains(&entry.to_string()),
+                "default_ignore() missing {entry:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_starter_toml_ignore_list_matches_default_ignore() {
+        let config: Config = toml::from_str(&starter_toml()).unwrap();
+        for entry in default_ignore() {
+            assert!(
+                config.defaults.ignore.contains(&entry),
+                "starter_toml()'s ignore list is missing {entry:?} from default_ignore()"
+            );
+        }
     }
 
     #[test]

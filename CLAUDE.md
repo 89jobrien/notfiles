@@ -22,7 +22,7 @@ cargo fmt --check                  # check formatting
 
 ## Workspace Structure
 
-This is a Cargo workspace with 8 crates under `crates/`.
+This is a Cargo workspace with 10 crates under `crates/`.
 
 **Each crate has its own `CLAUDE.md`** with the detail you need when editing
 inside it — invariants, gotchas, and scoped test commands. This file stays a
@@ -33,8 +33,10 @@ map plus the rules that cross crate boundaries. When working in a crate, read
 | ------------ | -------------------------------------------------------------------------- |
 | `notcore`    | Shared types: `Config`, `NotfilesError`, `Reporter`, `LinkEvent`,          |
 |              | `expand_tilde`, `suggest_package`, `HookPhase`, `HookSpec`, `Report`       |
-| `notfiles`   | Dotfiles linker — lib + `notfiles` binary. Subcommands: `init`, `link`,    |
-|              | `unlink`, `status`, `check`, `diff`, `adopt`, `which`, `doctor`,           |
+| `notfiles`     | Dotfiles linker — lib only. CLI types live in `src/cli.rs`; subcommand  |
+|                | logic in `linker`/`package`/`status`/`which`. No `notstrap` dependency. |
+| `notfiles-cli` | Installs as the `notfiles` binary. Depends on `notfiles` + `notstrap`,  |
+|                | dispatches every `notfiles` subcommand including `bootstrap`.           |
 | `notsecrets` | Multi-provider secret resolution (`SecretResolver`), age encryption/       |
 |              | decryption, identity management                                            |
 | `nothooks`   | Nushell hook runner with dot/setup phases and state persistence            |
@@ -66,10 +68,10 @@ their edges are _not_ CI-enforced. Hold them to the same rule by hand.
 `unlink`, `status`, `check`, `diff`, `adopt`, `which`, `detect`,
 `completions`, with global `--dry-run`, `--verbose`, `--json`, `--dir`.
 
-Nine subcommands: `init`, `link`, `unlink`, `status`, `check`, `diff`,
-`adopt`, `which`, `doctor`, `completions`. Global flags: `--dry-run`,
+Ten subcommands: `init`, `link`, `unlink`, `status`, `check`, `diff`,
+`adopt`, `which`, `doctor`, `completions`, `bootstrap`. Global flags: `--dry-run`,
 `--verbose`, `--json`.
-CLI parsing in `crates/notfiles/src/cli.rs`; dispatch in `src/main.rs`.
+CLI parsing in `crates/notfiles/src/cli.rs`; dispatch in `crates/notfiles-cli/src/main.rs`.
 
 Per-crate detail lives in each crate's own `CLAUDE.md`:
 
