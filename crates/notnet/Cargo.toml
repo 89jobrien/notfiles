@@ -6,7 +6,6 @@ license.workspace = true
 description = "Tailscale network presence management for notstrap"
 
 [dependencies]
-anyhow    = { workspace = true }
 rpassword = { workspace = true }
 serde     = { workspace = true }
 tempfile  = { workspace = true }

@@ -1,12 +1,7 @@
 use std::process::Command;
 
 fn notfiles_bin() -> std::path::PathBuf {
-    // Built by `cargo test`
-    let mut path = std::env::current_exe().unwrap();
-    path.pop(); // remove test binary name
-    path.pop(); // remove `deps`
-    path.push("notfiles");
-    path
+    std::path::PathBuf::from(env!("CARGO_BIN_EXE_notfiles"))
 }
 
 /// `notfiles bootstrap` must delegate into notstrap::run and surface its
