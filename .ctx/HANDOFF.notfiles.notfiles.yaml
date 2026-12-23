@@ -1,7 +1,27 @@
 project: notfiles
 id: notfile
-updated: 2026-11-21
+updated: 20261223.221503
 items:
+- id: verify-merged-cli-ci
+  doob_uuid: null
+  name: verify-merged-cli-ci
+  priority: P1
+  status: open
+  title: Push feature/notinsights and verify CI after the archive merge
+  description: |-
+    origin/archive/develop-2026-11-03 was merged into feature/notinsights (merge commit 742390e),
+    bringing the notfiles-cli split, `which`, `bootstrap`, cliff.toml and the new config defaults;
+    the review findings were then fixed on top. None of it has been compiled: local cargo gates are
+    blocked in this repo, so CI (compile-check, test, fuzz, machete) is the first real check. The
+    review fixes are still uncommitted, and the superseded manual split sits in stash@{0}.
+  files:
+  - Cargo.toml
+  - Cargo.lock
+  - cliff.toml
+  - crates/notfiles-cli/src/main.rs
+  - crates/notfiles/src/cli.rs
+  completed: null
+  extra: []
 - id: push-pr-nottools-doctor
   doob_uuid: null
   name: push-pr-nottools-doctor
@@ -73,17 +93,13 @@ items:
   - crates/notgraph/src/emit.rs
   completed: null
   extra: []
-- id: uncommitted-work
-  doob_uuid: null
-  name: uncommitted-work
-  priority: P1
-  status: done
-  title: Uncommitted changes
-  description: 'Resolved: the tree was clean at the end of the 2026-11-21 session apart from the .ctx session reports.'
-  files: []
-  completed: 2026-11-21
-  extra: []
 log:
+- date: '20261223.221458'
+  session: 1
+  summary: Merged the archived develop line (notfiles-cli split, which, bootstrap, cliff) into feature/notinsights and fixed the review findings on top
+  commits:
+  - sha: 742390e
+    branch: feature/notinsights
 - date: '20260606.135918'
   summary: done=13 running=0 pending=0 blocked=0
   commits: []
