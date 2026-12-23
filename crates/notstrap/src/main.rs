@@ -5,7 +5,11 @@ use notstrap::{BootstrapOptions, prereqs, run, tools};
 use std::io::IsTerminal;
 
 #[derive(Parser)]
-#[command(name = "notstrap", about = "Bootstrap a new machine from dotfiles")]
+#[command(
+    name = "notstrap",
+    about = "Bootstrap a new machine from dotfiles",
+    version
+)]
 struct Cli {
     #[command(subcommand)]
     command: Cmd,

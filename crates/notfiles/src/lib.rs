@@ -28,6 +28,7 @@ pub mod linker;
 pub mod package;
 pub mod ports;
 pub mod status;
+pub mod which;
 
 use std::path::Path;
 
@@ -102,6 +103,7 @@ pub fn unlink_with_store(
     fs: &dyn FileStore,
     reporter: &dyn Reporter,
 ) -> Result<(), NotfilesError> {
+    let config = notcore::Config::load(dotfiles_dir)?;
     let mut state = linker::State::load(dotfiles_dir, fs)?;
     let pkgs = if packages.is_empty() {
         state
@@ -115,7 +117,7 @@ pub fn unlink_with_store(
         packages.to_vec()
     };
     for pkg in &pkgs {
-        linker::unlink_package(dotfiles_dir, &mut state, pkg, opts, fs, reporter)?;
+        linker::unlink_package(dotfiles_dir, &config, &mut state, pkg, opts, fs, reporter)?;
     }
     state.save(dotfiles_dir, fs)?;
     Ok(())

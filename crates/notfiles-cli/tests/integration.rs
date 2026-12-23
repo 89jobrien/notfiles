@@ -10,9 +10,12 @@ fn notfiles_bin() -> std::path::PathBuf {
 }
 
 fn run(dotfiles: &Path, args: &[&str]) -> (String, String, bool) {
+    let config = dotfiles.join("notfiles.toml");
     let output = Command::new(notfiles_bin())
         .arg("--dir")
         .arg(dotfiles)
+        .arg("--config")
+        .arg(&config)
         .args(args)
         .output()
         .expect("failed to run notfiles");
@@ -57,7 +60,7 @@ fn test_init_creates_config() {
 
     let (stdout, _, ok) = run(&dotfiles, &["init"]);
     assert!(ok);
-    assert!(stdout.contains("Created notfiles.toml"));
+    assert!(stdout.contains("Created"), "expected Created in: {stdout}");
     assert!(dotfiles.join("notfiles.toml").exists());
 }
 
@@ -671,4 +674,216 @@ method = "copy"
         .permissions()
         .mode();
     assert_eq!(mode & 0o777, 0o755, "copied script lost its executable bit");
+}
+
+fn write_mixed_repo(
+    tmp: &TempDir,
+    packages_line: &str,
+) -> (std::path::PathBuf, std::path::PathBuf) {
+    let dotfiles = tmp.path().join("dotfiles");
+    let target = tmp.path().join("home");
+    fs::create_dir_all(&target).expect("create_dir_all should succeed");
+    fs::create_dir_all(dotfiles.join("git")).expect("create_dir_all should succeed");
+    fs::write(dotfiles.join("git/.gitconfig"), "[user]\nname = T").expect("write should succeed");
+    fs::create_dir_all(dotfiles.join("scripts")).expect("create_dir_all should succeed");
+    fs::write(dotfiles.join("scripts/deploy.sh"), "#!/bin/sh").expect("write should succeed");
+    fs::create_dir_all(dotfiles.join("docs")).expect("create_dir_all should succeed");
+    fs::write(dotfiles.join("docs/guide.md"), "# guide").expect("write should succeed");
+    fs::write(
+        dotfiles.join("notfiles.toml"),
+        format!(
+            "[defaults]\ntarget = \"{}\"\n{packages_line}\n",
+            target.display()
+        ),
+    )
+    .expect("write should succeed");
+    (dotfiles, target)
+}
+
+#[test]
+fn test_declared_packages_do_not_link_non_package_dirs() {
+    let tmp = TempDir::new().expect("new should succeed");
+    let (dotfiles, target) = write_mixed_repo(&tmp, "packages = [\"git\"]");
+
+    let (_, stderr, ok) = run(&dotfiles, &["link"]);
+    assert!(ok, "{stderr}");
+    assert!(target.join(".gitconfig").exists());
+    assert!(!target.join("deploy.sh").exists(), "scripts/ must not link");
+    assert!(!target.join("guide.md").exists(), "docs/ must not link");
+    assert!(
+        !stderr.contains("deprecated"),
+        "no deprecation warning when packages is declared: {stderr}"
+    );
+
+    let (_, _, ok) = run(&dotfiles, &["link", "scripts"]);
+    assert!(!ok, "requesting a non-declared directory should fail");
+}
+
+#[test]
+fn test_missing_declared_package_is_an_error_with_suggestion() {
+    let tmp = TempDir::new().expect("new should succeed");
+    let (dotfiles, _) = write_mixed_repo(&tmp, "packages = [\"gti\"]");
+
+    let (_, stderr, ok) = run(&dotfiles, &["link"]);
+    assert!(!ok);
+    assert!(stderr.contains("did you mean 'git'"), "{stderr}");
+}
+
+#[test]
+fn test_undeclared_packages_warn_about_deprecated_auto_discovery() {
+    let tmp = TempDir::new().expect("new should succeed");
+    let (dotfiles, target) = write_mixed_repo(&tmp, "");
+
+    let (_, stderr, ok) = run(&dotfiles, &["link"]);
+    assert!(ok, "{stderr}");
+    assert!(stderr.contains("deprecated"), "{stderr}");
+    assert!(stderr.contains("packages"), "{stderr}");
+    // Legacy behavior retained for now.
+    assert!(target.join("deploy.sh").exists());
+}
+
+#[test]
+fn test_conflict_error_message_and_target_untouched() {
+    let tmp = TempDir::new().unwrap();
+    setup_dotfiles(&tmp);
+    let dotfiles = tmp.path().join("dotfiles");
+    let target = tmp.path().join("home");
+
+    fs::write(target.join(".gitconfig"), "existing content").unwrap();
+
+    let (_, stderr, ok) = run(&dotfiles, &["link", "git"]);
+    assert!(!ok);
+    assert!(
+        stderr.contains("already exists (use --force to overwrite)"),
+        "stderr: {stderr}"
+    );
+    let meta = target.join(".gitconfig").symlink_metadata().unwrap();
+    assert!(!meta.file_type().is_symlink());
+    assert_eq!(
+        fs::read_to_string(target.join(".gitconfig")).unwrap(),
+        "existing content"
+    );
+}
+
+#[test]
+fn test_dry_run_force_leaves_conflicting_file_and_makes_no_backup() {
+    let tmp = TempDir::new().unwrap();
+    setup_dotfiles(&tmp);
+    let dotfiles = tmp.path().join("dotfiles");
+    let target = tmp.path().join("home");
+
+    fs::write(target.join(".gitconfig"), "old content").unwrap();
+
+    let (_, _, ok) = run(&dotfiles, &["--dry-run", "link", "--force"]);
+    assert!(ok);
+
+    let meta = target.join(".gitconfig").symlink_metadata().unwrap();
+    assert!(!meta.file_type().is_symlink());
+    assert_eq!(
+        fs::read_to_string(target.join(".gitconfig")).unwrap(),
+        "old content"
+    );
+    let names: Vec<String> = fs::read_dir(&target)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().to_string())
+        .collect();
+    assert_eq!(names, vec![".gitconfig".to_string()], "home: {names:?}");
+    assert!(!dotfiles.join(".notfiles-state.toml").exists());
+}
+
+#[test]
+fn test_link_named_package_records_only_that_package_in_state() {
+    let tmp = TempDir::new().unwrap();
+    setup_dotfiles(&tmp);
+    let dotfiles = tmp.path().join("dotfiles");
+
+    let (_, _, ok) = run(&dotfiles, &["link", "git"]);
+    assert!(ok);
+
+    let state = fs::read_to_string(dotfiles.join(".notfiles-state.toml")).unwrap();
+    assert!(state.contains("package = \"git\""), "state: {state}");
+    assert!(!state.contains("package = \"zsh\""), "state: {state}");
+}
+
+#[test]
+fn test_check_fails_when_dotfiles_dir_missing() {
+    let tmp = TempDir::new().unwrap();
+    let missing = tmp.path().join("no-such-dotfiles");
+
+    let (_, stderr, ok) = run(&missing, &["check"]);
+    assert!(!ok, "check should fail for a missing directory");
+    assert!(!stderr.trim().is_empty(), "expected an error on stderr");
+}
+#[test]
+fn test_which_resolves_linked_path_to_package() {
+    let tmp = TempDir::new().unwrap();
+    setup_dotfiles(&tmp);
+    let dotfiles = tmp.path().join("dotfiles");
+    let target = tmp.path().join("home");
+
+    let (_, _, ok) = run(&dotfiles, &["link"]);
+    assert!(ok);
+
+    let gitconfig = target.join(".gitconfig");
+    let (stdout, _, ok) = run(&dotfiles, &["which", gitconfig.to_str().unwrap()]);
+    assert!(ok);
+    assert!(stdout.contains("package: git"), "{stdout}");
+    assert!(
+        stdout.contains(dotfiles.join("git/.gitconfig").to_str().unwrap()),
+        "{stdout}",
+    );
+    assert!(stdout.contains("status:"), "{stdout}");
+}
+
+#[test]
+fn test_which_json_reports_source_and_method() {
+    let tmp = TempDir::new().unwrap();
+    setup_dotfiles(&tmp);
+    let dotfiles = tmp.path().join("dotfiles");
+    let target = tmp.path().join("home");
+
+    let (_, _, ok) = run(&dotfiles, &["link"]);
+    assert!(ok);
+
+    let zshrc = target.join(".config/zsh/zshrc");
+    let (stdout, _, ok) = run(&dotfiles, &["--json", "which", zshrc.to_str().unwrap()]);
+    assert!(ok);
+
+    let parsed: serde_json::Value = serde_json::from_str(stdout.trim()).unwrap();
+    let matches = parsed["matches"].as_array().unwrap();
+    assert_eq!(matches.len(), 1);
+    assert_eq!(matches[0]["package"], "zsh");
+    assert_eq!(matches[0]["method"], "symlink");
+    assert_eq!(matches[0]["via"], "state");
+    assert_eq!(matches[0]["current"], true);
+}
+
+#[test]
+fn test_which_reports_unlinked_file_from_config() {
+    let tmp = TempDir::new().unwrap();
+    setup_dotfiles(&tmp);
+    let dotfiles = tmp.path().join("dotfiles");
+    let target = tmp.path().join("home");
+
+    // No `link` run — the file is configured but not yet placed.
+    let gitconfig = target.join(".gitconfig");
+    let (stdout, _, ok) = run(&dotfiles, &["which", gitconfig.to_str().unwrap()]);
+    assert!(ok);
+    assert!(stdout.contains("package: git"), "{stdout}");
+    assert!(stdout.contains("via:     config"), "{stdout}");
+    assert!(stdout.contains("stale"), "{stdout}");
+}
+
+#[test]
+fn test_which_exits_nonzero_for_unmanaged_path() {
+    let tmp = TempDir::new().unwrap();
+    setup_dotfiles(&tmp);
+    let dotfiles = tmp.path().join("dotfiles");
+    let stray = tmp.path().join("home/.bashrc");
+    fs::write(&stray, "# not ours").unwrap();
+
+    let (stdout, _, ok) = run(&dotfiles, &["which", stray.to_str().unwrap()]);
+    assert!(!ok, "expected a nonzero exit for an unmanaged path");
+    assert!(stdout.contains("not managed by notfiles"), "{stdout}");
 }

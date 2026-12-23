@@ -22,9 +22,9 @@ anyhow    = { workspace = true }
 assert_fs = { workspace = true }
 cargo_metadata = "0.18"
 x25519-dalek = { version = "2", features = ["static_secrets"] }
-notcore   = { path = "../../crates/notcore" }
-notfiles  = { path = "../../crates/notfiles" }
-nothooks  = { path = "../../crates/nothooks" }
-notsecrets = { path = "../../crates/notsecrets" }
+notcore = { workspace = true } #unified
+notfiles = { workspace = true } #unified
+nothhooks  = { path = "../../crates/nothhooks" }
+notsecrets = { workspace = true } #unified
 notstrap  = { path = "../../crates/notstrap" }
 tempfile  = { workspace = true }

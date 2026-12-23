@@ -9,15 +9,58 @@ use notfiles::cli::{Cli, Command};
 use notfiles::detect;
 use notfiles::linker::{LinkOptions, State};
 use notfiles::package::{resolve_packages_filtered_with_store, resolve_packages_with_store};
-use notfiles::{adapters, linker, status};
+use notfiles::{adapters, linker, status, which};
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
     let dotfiles_dir = cli
         .dir
-        .unwrap_or_else(|| std::env::current_dir().expect("cannot determine current directory"));
+        .unwrap_or_else(notcore::config::default_dotfiles_dir);
+
+    // Bootstrap has its own dotfiles/config semantics (notstrap.toml, ~/dotfiles),
+    // independent of notfiles's --dir/--config globals. Handle before the
+    // dotfiles-dir existence check below, which doesn't apply to it.
+    if let Command::Bootstrap {
+        config,
+        force,
+        key_file,
+        dotfiles,
+    } = cli.command
+    {
+        let opts = notstrap::BootstrapOptions {
+            config,
+            force,
+            key_file,
+            dotfiles,
+            tailscale: None,
+            check_prereqs: Some(Box::new(notstrap::prereqs::check_prerequisites)),
+            secrets_config: None,
+        };
+        let report = notstrap::run(opts)?;
+        report.print();
+        if report.has_failures() {
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+
+    // Init is the only command allowed when the dotfiles dir doesn't exist yet.
+    if matches!(cli.command, Command::Init) {
+        return cmd_init(&dotfiles_dir, cli.config.as_deref());
+    }
+
+    if !dotfiles_dir.exists() {
+        anyhow::bail!(
+            "dotfiles directory not found: {}\nRun `notfiles init` to create it.",
+            dotfiles_dir.display()
+        );
+    }
     let dotfiles_dir = fs::canonicalize(&dotfiles_dir)
         .with_context(|| format!("dotfiles directory not found: {}", dotfiles_dir.display()))?;
+
+    let config_path = cli
+        .config
+        .unwrap_or_else(notcore::config::default_config_path);
 
     let reporter: Box<dyn Reporter> = if cli.json {
         Box::new(JsonReporter)
@@ -37,15 +80,17 @@ fn main() -> Result<()> {
                 detect::print_detected(&managers);
             }
         }
-        Command::Init => cmd_init(&dotfiles_dir)?,
+        Command::Init => unreachable!("handled above"),
+        Command::Bootstrap { .. } => unreachable!("handled above"),
         Command::Link {
             force,
             no_backup,
             packages,
         } => {
             let fs = &adapters::FileStoreImpl;
-            let config = Config::load(&dotfiles_dir)?;
+            let config = Config::load_from(&config_path)?;
             config.validate()?;
+            notfiles::package::warn_if_auto_discovery(&config, &*reporter);
             let mut state = State::load(&dotfiles_dir, fs)?;
             let pkgs = resolve_packages_filtered_with_store(&dotfiles_dir, &packages, &config, fs)?;
             let opts = LinkOptions {
@@ -89,7 +134,7 @@ fn main() -> Result<()> {
         }
         Command::Unlink { packages } => {
             let fs = &adapters::FileStoreImpl;
-            let config = Config::load(&dotfiles_dir)?;
+            let config = Config::load_from(&config_path)?;
             let _ = &config; // loaded but not needed for unlink
             let mut state = State::load(&dotfiles_dir, fs)?;
             let pkgs = if packages.is_empty() {
@@ -102,10 +147,12 @@ fn main() -> Result<()> {
                     .collect::<Vec<_>>()
             } else {
                 // Validate requested packages exist in state
-                let _ = resolve_packages_with_store(&dotfiles_dir, &packages, fs).or_else(|_| {
-                    // Package dir might be gone but state entries exist — that's fine for unlink
-                    Ok::<Vec<String>, anyhow::Error>(packages.clone())
-                });
+                let _ =
+                    resolve_packages_with_store(&config.package_root(&dotfiles_dir), &packages, fs)
+                        .or_else(|_| {
+                            // Package dir might be gone but state entries exist — that's fine for unlink
+                            Ok::<Vec<String>, anyhow::Error>(packages.clone())
+                        });
                 packages
             };
             let opts = LinkOptions {
@@ -123,7 +170,15 @@ fn main() -> Result<()> {
                 if cli.verbose || cli.dry_run {
                     println!("Unlinking {pkg}...");
                 }
-                linker::unlink_package(&dotfiles_dir, &mut state, pkg, &opts, fs, &*reporter)?;
+                linker::unlink_package(
+                    &dotfiles_dir,
+                    &config,
+                    &mut state,
+                    pkg,
+                    &opts,
+                    fs,
+                    &*reporter,
+                )?;
             }
 
             if !cli.dry_run {
@@ -145,14 +200,18 @@ fn main() -> Result<()> {
         }
         Command::Check => {
             let fs = &adapters::FileStoreImpl;
-            let config = Config::load(&dotfiles_dir)?;
+            let config = Config::load_from(&config_path)?;
             config.validate()?;
+            notfiles::package::warn_if_auto_discovery(&config, &*reporter);
             let all = resolve_packages_filtered_with_store(&dotfiles_dir, &[], &config, fs)?;
 
             if cli.json {
                 let skipped: Vec<String> = {
-                    let all_unfiltered =
-                        notfiles::package::resolve_packages_with_store(&dotfiles_dir, &[], fs)?;
+                    let all_unfiltered = notfiles::package::resolve_packages_with_store(
+                        &config.package_root(&dotfiles_dir),
+                        &[],
+                        fs,
+                    )?;
                     all_unfiltered
                         .into_iter()
                         .filter(|p| !all.contains(p))
@@ -171,8 +230,9 @@ fn main() -> Result<()> {
         }
         Command::Diff { packages } => {
             let fs = &adapters::FileStoreImpl;
-            let config = Config::load(&dotfiles_dir)?;
+            let config = Config::load_from(&config_path)?;
             config.validate()?;
+            notfiles::package::warn_if_auto_discovery(&config, &*reporter);
             let state = State::load(&dotfiles_dir, fs)?;
             let pkgs = resolve_packages_filtered_with_store(&dotfiles_dir, &packages, &config, fs)?;
 
@@ -183,7 +243,7 @@ fn main() -> Result<()> {
         }
         Command::Adopt { package, files } => {
             let fs = &adapters::FileStoreImpl;
-            let config = Config::load(&dotfiles_dir)?;
+            let config = Config::load_from(&config_path)?;
             let mut state = State::load(&dotfiles_dir, fs)?;
             let opts = LinkOptions {
                 force: false,
@@ -215,6 +275,24 @@ fn main() -> Result<()> {
                 );
             }
         }
+        Command::Which { path } => {
+            let fs = &adapters::FileStoreImpl;
+            let config = Config::load(&dotfiles_dir)?;
+            let state = State::load(&dotfiles_dir, fs)?;
+            let cwd = std::env::current_dir()
+                .with_context(|| "cannot determine current directory".to_string())?;
+            let target = which::normalize_target(&path, &cwd)?;
+            let matches = which::which(&dotfiles_dir, &config, &state, &target, fs);
+
+            if cli.json {
+                which::print_which_json(&target, &matches);
+            } else {
+                which::print_which(&target, &matches);
+            }
+            if matches.is_empty() {
+                std::process::exit(1);
+            }
+        }
         Command::Doctor { fix, adopt } => {
             if cmd_doctor(&dotfiles_dir, fix, adopt, cli.dry_run, cli.json)? {
                 std::process::exit(1);
@@ -222,8 +300,9 @@ fn main() -> Result<()> {
         }
         Command::Status { packages } => {
             let fs = &adapters::FileStoreImpl;
-            let config = Config::load(&dotfiles_dir)?;
+            let config = Config::load_from(&config_path)?;
             config.validate()?;
+            notfiles::package::warn_if_auto_discovery(&config, &*reporter);
             let state = State::load(&dotfiles_dir, fs)?;
             let pkgs = resolve_packages_filtered_with_store(&dotfiles_dir, &packages, &config, fs)?;
 
@@ -233,6 +312,22 @@ fn main() -> Result<()> {
                     status::print_status_json(pkg, &entries);
                 } else {
                     status::print_status(pkg, &entries);
+                }
+            }
+        }
+        Command::Which { path } => {
+            let fs = &adapters::FileStoreImpl;
+            let state = State::load(&dotfiles_dir, fs)?;
+            match notfiles::which::locate(&path, &dotfiles_dir, &state, fs) {
+                Some(result) => {
+                    if cli.json {
+                        notfiles::which::print_which_json(&result);
+                    } else {
+                        notfiles::which::print_which(&result);
+                    }
+                }
+                None => {
+                    anyhow::bail!("{} is not managed by notfiles", path.display());
                 }
             }
         }
@@ -297,13 +392,29 @@ fn cmd_doctor(
     Ok(report.has_failures() && !fixed)
 }
 
-fn cmd_init(dotfiles_dir: &std::path::Path) -> Result<()> {
-    let config_path = dotfiles_dir.join("notfiles.toml");
+fn cmd_init(
+    dotfiles_dir: &std::path::Path,
+    config_override: Option<&std::path::Path>,
+) -> Result<()> {
+    if !dotfiles_dir.exists() {
+        fs::create_dir_all(dotfiles_dir)
+            .with_context(|| format!("creating dotfiles dir: {}", dotfiles_dir.display()))?;
+        println!("Created {}", dotfiles_dir.display());
+    }
+
+    let config_path = config_override
+        .map(std::path::Path::to_path_buf)
+        .unwrap_or_else(notcore::config::default_config_path);
+
     if config_path.exists() {
-        println!("notfiles.toml already exists.");
+        println!("{} already exists.", config_path.display());
         return Ok(());
     }
+    if let Some(parent) = config_path.parent() {
+        fs::create_dir_all(parent)
+            .with_context(|| format!("creating config dir: {}", parent.display()))?;
+    }
     fs::write(&config_path, notcore::config::starter_toml())?;
-    println!("Created notfiles.toml");
+    println!("Created {}", config_path.display());
     Ok(())
 }

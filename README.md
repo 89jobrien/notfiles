@@ -24,6 +24,9 @@ notfiles diff
 # Move an existing file into a package
 notfiles adopt git .gitconfig
 
+# Find the source package behind a managed path
+notfiles which ~/.gitconfig
+
 # Remove symlinks
 notfiles unlink
 
@@ -64,7 +67,8 @@ notfiles/
 | Crate        | Type      | Does                                                                          |
 | ------------ | --------- | ----------------------------------------------------------------------------- |
 | `notcore`    | lib       | Shared types, config, paths, errors, Reporter trait — no deps on other crates |
-| `notfiles`   | lib + bin | Symlink/copy packages into `$HOME`, track state, adopt/diff/check             |
+| `notfiles`   | lib | Symlink/copy packages into `$HOME`, track state, adopt/diff/check/which |
+| `notfiles-cli` | bin | Installs as the `notfiles` binary. Depends on `notfiles` + `notstrap`; dispatches every subcommand, including `bootstrap` |
 | `notsecrets` | lib       | Multi-provider secret resolution, native age encryption/decryption            |
 | `nothooks`   | lib + bin | Run bootstrap hooks in phases, skip already-run setup hooks                   |
 | `notnet`     | lib       | Tailscale integration, Yubikey identity source                                |
@@ -196,6 +200,52 @@ SecretResolver
 Age encryption/decryption is handled natively (no external `age` or `sops`
 binaries). Supports x25519, SSH ed25519/RSA, and scrypt identities.
 
+### Bitwarden (`bw` CLI)
+
+Requires the [Bitwarden CLI](https://bitwarden.com/help/cli/) on `PATH` and a
+logged-in account (`bw login`). Enable the provider and bind secrets to vault
+items in `notsecrets.toml`:
+
+```toml
+providers = ["env", "bitwarden"]
+
+# Optional. Pins the expected vault server -- notsecrets errors out instead of
+# silently reading from the wrong account if `bw` is logged in elsewhere.
+[provider.bitwarden]
+type       = "bitwarden"
+server_url = "https://vault.bitwarden.com"
+
+[secrets]
+# `field` defaults to "password"
+DB_PASSWORD      = { source = "bitwarden", item = "prod-database" }
+DB_USER          = { source = "bitwarden", item = "prod-database", field = "username" }
+# Any name that isn't a built-in `bw get` object is read as a custom field
+ANTHROPIC_API_KEY = { source = "bitwarden", item = "api-keys", field = "anthropic" }
+```
+
+Built-in field names map to `bw get <field> <item>`: `password`, `username`,
+`uri`, `totp`, `notes`, `exposed`. Anything else is looked up case-insensitively
+among the item's custom fields.
+
+**Unlocking.** The vault session is resolved once per process, in order:
+
+1. `$BW_SESSION` if set — the non-interactive path, best for CI and scripts:
+   ```sh
+   export BW_SESSION=$(bw unlock --raw)
+   ```
+2. Otherwise notsecrets prompts for the master password and runs
+   `bw unlock --raw --passwordstdin`, so the password never appears in the
+   process list. The resulting token is cached in memory for the run.
+
+`bw login` is never performed for you — an unauthenticated vault is a hard
+error telling you to log in.
+
+Bitwarden also serves as an **identity source** for `notstrap`: the age key is
+read from the secure note of the item named by `[bootstrap].bw_age_item`.
+
+Note that Bitwarden bindings must name an item explicitly, so the provider is
+skipped when `SecretResolver` walks its priority chain for an unbound key.
+
 ---
 
 ## Hook Phases
@@ -219,8 +269,14 @@ binaries). Supports x25519, SSH ed25519/RSA, and scrypt identities.
 [defaults]
 method = "symlink"
 target = "~"
-include = ["git", "zsh", "nushell", "starship"]  # allowlist (optional)
+packages = ["git", "zsh", "nushell", "starship"]  # explicit package list (recommended)
+# include = [...]                                 # optional further filter
 # exclude = ["scratch"]                           # or blocklist (mutually exclusive)
+
+# `packages` is the package contract: only the listed top-level directories are
+# packages, so scripts/ or docs/ in a mixed-purpose repo are never linked. Entries
+# must be existing directories (single names, no path separators). Omitting it falls
+# back to deprecated auto-discovery of every top-level directory, with a warning.
 
 [packages.secrets]
 method = "copy"    # copy instead of symlink for sensitive files
@@ -275,7 +331,7 @@ Migration is gradual — shell scripts are replaced as Rust equivalents ship:
 | ------------ | --------------------------------------------- |
 | `pj dot`     | `notfiles` (symlink engine)                   |
 | `pj doctor`  | `notstrap` prerequisites check                |
-| `pj sync`    | `notstrap run`                                |
+| `pj sync`    | `notfiles bootstrap` (delegates to `notstrap::run`) |
 | `pj secret`  | `notsecrets`                                  |
 | `pj cache`   | planned `notcache` or Cargo workspace tooling |
 | `pj tui`     | planned TUI layer on `notstrap`               |

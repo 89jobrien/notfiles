@@ -42,7 +42,7 @@ pub fn package_status(
     fs: &dyn FileStore,
 ) -> Vec<StatusEntry> {
     let mut results = Vec::new();
-    let package_dir = dotfiles_dir.join(package);
+    let package_dir = config.package_root(dotfiles_dir).join(package);
     let method = config.method_for(package);
     let target_base = match expand_tilde(config.target_for(package)) {
         Ok(p) => p,
@@ -150,7 +150,7 @@ pub fn diff_package(
         return results;
     }
 
-    let package_dir = dotfiles_dir.join(package);
+    let package_dir = config.package_root(dotfiles_dir).join(package);
     let target_base = match expand_tilde(config.target_for(package)) {
         Ok(p) => p,
         Err(_) => return results,

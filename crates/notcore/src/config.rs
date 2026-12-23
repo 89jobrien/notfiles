@@ -1,7 +1,7 @@
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
 use crate::NotfilesError;
 
@@ -27,6 +27,17 @@ pub struct Defaults {
     /// Mutually exclusive with `include`.
     #[serde(default)]
     pub exclude: Vec<String>,
+    /// Explicit package allowlist. When non-empty, only these top-level
+    /// directories are packages. When empty, notfiles falls back to
+    /// (deprecated) auto-discovery of every non-hidden top-level directory.
+    /// `exclude` and `include` still apply on top of either mode.
+    #[serde(default)]
+    pub packages: Vec<String>,
+    /// Directory, relative to the dotfiles root, that holds the package
+    /// directories. When unset, packages sit at the top level of the repo.
+    /// With `packages_dir = "packages"`, package `git` lives at `packages/git`.
+    #[serde(default)]
+    pub packages_dir: Option<String>,
 }
 
 impl Default for Defaults {
@@ -36,6 +47,8 @@ impl Default for Defaults {
             ignore: default_ignore(),
             include: Vec::new(),
             exclude: Vec::new(),
+            packages: Vec::new(),
+            packages_dir: None,
         }
     }
 }
@@ -53,6 +66,11 @@ fn default_ignore() -> Vec<String> {
         "notfiles.toml".to_string(),
         ".notfiles-state.toml".to_string(),
         ".nothooks-state.toml".to_string(),
+        "target".to_string(),
+        ".venv".to_string(),
+        "venv".to_string(),
+        "node_modules".to_string(),
+        "__pycache__".to_string(),
     ]
 }
 
@@ -102,19 +120,40 @@ where
     toml::from_str(&content).map_err(|err| parse_error(path, err))
 }
 
+/// Returns the default config path: `~/.config/notfiles/notfiles.toml`.
+pub fn default_config_path() -> PathBuf {
+    dirs::config_dir()
+        .unwrap_or_else(|| PathBuf::from("~/.config"))
+        .join("notfiles")
+        .join("notfiles.toml")
+}
+
+/// Returns the default dotfiles directory: `~/.notfiles`.
+pub fn default_dotfiles_dir() -> PathBuf {
+    dirs::home_dir()
+        .unwrap_or_else(|| PathBuf::from("~"))
+        .join(".notfiles")
+}
+
 impl Config {
-    pub fn load(dotfiles_dir: &Path) -> Result<Self, NotfilesError> {
-        let config_path = dotfiles_dir.join("notfiles.toml");
+    /// Load config from an explicit path. Returns `Config::default()` if the file does not exist.
+    pub fn load_from(config_path: &Path) -> Result<Self, NotfilesError> {
         if !config_path.exists() {
             return Ok(Config::default());
         }
-        let content = std::fs::read_to_string(&config_path).map_err(|e| {
+        let content = std::fs::read_to_string(config_path).map_err(|e| {
             NotfilesError::Config(format!("reading {}: {e}", config_path.display()))
         })?;
         let config: Config = toml::from_str(&content).map_err(|e| {
             NotfilesError::Config(format!("parsing {}: {e}", config_path.display()))
         })?;
         Ok(config)
+    }
+
+    /// Load config from `<dotfiles_dir>/notfiles.toml` (legacy location).
+    /// Prefer [`Config::load_from`] with an explicit path in new call sites.
+    pub fn load(dotfiles_dir: &Path) -> Result<Self, NotfilesError> {
+        Self::load_from(&dotfiles_dir.join("notfiles.toml"))
     }
 
     pub fn method_for(&self, package: &str) -> Method {
@@ -142,6 +181,28 @@ impl Config {
         }
     }
 
+    /// Directory that contains the package directories: the dotfiles root, or
+    /// `<root>/<packages_dir>` when `packages_dir` is configured.
+    pub fn package_root(&self, dotfiles_dir: &Path) -> PathBuf {
+        match self.defaults.packages_dir.as_deref() {
+            Some(dir) => dotfiles_dir.join(dir),
+            None => dotfiles_dir.to_path_buf(),
+        }
+    }
+
+    /// Returns the explicitly declared package list (sorted), or None when
+    /// the config relies on auto-discovery.
+    pub fn declared_packages(&self) -> Option<Vec<&str>> {
+        if self.defaults.packages.is_empty() {
+            None
+        } else {
+            let mut v: Vec<&str> = self.defaults.packages.iter().map(|s| s.as_str()).collect();
+            v.sort();
+            v.dedup();
+            Some(v)
+        }
+    }
+
     /// Returns true if this package name appears in the exclude list.
     pub fn is_package_excluded(&self, name: &str) -> bool {
         self.defaults.exclude.iter().any(|e| e == name)
@@ -154,6 +215,30 @@ impl Config {
             return Err(NotfilesError::Validation(
                 "include and exclude are mutually exclusive".into(),
             ));
+        }
+        for name in &self.defaults.packages {
+            let bad = name.is_empty()
+                || name == "."
+                || name == ".."
+                || name.contains('/')
+                || name.contains('\\');
+            if bad {
+                return Err(NotfilesError::Validation(format!(
+                    "invalid package name {name:?} in `packages`: must be a single top-level directory name"
+                )));
+            }
+        }
+        if let Some(dir) = &self.defaults.packages_dir {
+            // Every component must be a normal name, so the directory cannot be
+            // absolute, empty, `.`, or escape the dotfiles root with `..`.
+            let normal_only = Path::new(dir)
+                .components()
+                .all(|c| matches!(c, Component::Normal(_)));
+            if dir.is_empty() || !normal_only {
+                return Err(NotfilesError::Validation(format!(
+                    "invalid `packages_dir` {dir:?}: must be a relative path inside the dotfiles directory"
+                )));
+            }
         }
         Ok(())
     }
@@ -203,10 +288,19 @@ pub fn suggest_package<'a>(name: &str, available: &[&'a str]) -> Option<&'a str>
         .map(|(name, _)| name)
 }
 
-pub fn starter_toml() -> &'static str {
-    r#"[defaults]
+pub fn starter_toml() -> String {
+    let ignore_list = default_ignore()
+        .iter()
+        .map(|entry| format!("{entry:?}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        r#"[defaults]
 target = "~"
-ignore = [".git", ".DS_Store", "README.md", "LICENSE", "notfiles.toml", ".notfiles-state.toml", ".nothooks-state.toml"]
+ignore = [{ignore_list}]
+
+# Explicit package list: only these top-level directories are linked.
+# packages = ["git", "zsh"]
 
 # [packages.ssh]
 # method = "copy"
@@ -215,6 +309,7 @@ ignore = [".git", ".DS_Store", "README.md", "LICENSE", "notfiles.toml", ".notfil
 # [packages.scripts]
 # target = "~/bin"
 "#
+    )
 }
 
 #[cfg(test)]
@@ -232,6 +327,28 @@ mod tests {
         assert!(config.defaults.ignore.contains(&".git".to_string()));
         assert_eq!(config.method_for("anything"), Method::Symlink);
         assert_eq!(config.target_for("anything"), "~");
+    }
+
+    #[test]
+    fn test_default_ignore_includes_build_dirs_and_venvs() {
+        let ignore = default_ignore();
+        for entry in ["target", ".venv", "venv", "node_modules", "__pycache__"] {
+            assert!(
+                ignore.contains(&entry.to_string()),
+                "default_ignore() missing {entry:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_starter_toml_ignore_list_matches_default_ignore() {
+        let config: Config = toml::from_str(&starter_toml()).unwrap();
+        for entry in default_ignore() {
+            assert!(
+                config.defaults.ignore.contains(&entry),
+                "starter_toml()'s ignore list is missing {entry:?} from default_ignore()"
+            );
+        }
     }
 
     #[test]
@@ -272,6 +389,62 @@ exclude = ["scripts"]
 "#;
         let config: Config = toml::from_str(toml_str).expect("from_str should succeed");
         assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn test_declared_packages_parsed_and_sorted() {
+        let config: Config = toml::from_str("[defaults]\npackages = [\"zsh\", \"git\"]\n")
+            .expect("from_str should succeed");
+        assert_eq!(config.declared_packages(), Some(vec!["git", "zsh"]));
+        assert!(config.validate().is_ok());
+    }
+
+    #[test]
+    fn test_no_declared_packages_returns_none() {
+        assert_eq!(Config::default().declared_packages(), None);
+    }
+
+    #[test]
+    fn test_declared_packages_reject_path_traversal() {
+        for bad in ["../etc", "a/b", "/abs", "..", ".", "", "a\\\\b"] {
+            let config: Config = toml::from_str(&format!("[defaults]\npackages = [\"{bad}\"]\n"))
+                .expect("from_str should succeed");
+            assert!(config.validate().is_err(), "{bad:?} should be rejected");
+        }
+    }
+
+    #[test]
+    fn test_declared_packages_allow_exclude_override() {
+        let config: Config =
+            toml::from_str("[defaults]\npackages = [\"git\"]\nexclude = [\"git\"]\n")
+                .expect("from_str should succeed");
+        assert!(config.validate().is_ok());
+    }
+
+    #[test]
+    fn test_package_root_defaults_to_dotfiles_dir() {
+        let root = Path::new("/dots");
+        assert_eq!(Config::default().package_root(root), PathBuf::from("/dots"));
+    }
+
+    #[test]
+    fn test_package_root_uses_packages_dir() {
+        let config: Config = toml::from_str("[defaults]\npackages_dir = \"packages\"\n")
+            .expect("from_str should succeed");
+        assert_eq!(
+            config.package_root(Path::new("/dots")),
+            PathBuf::from("/dots/packages")
+        );
+        assert!(config.validate().is_ok());
+    }
+
+    #[test]
+    fn test_packages_dir_rejects_escapes_and_absolute_paths() {
+        for bad in ["", "/etc", "../outside", "packages/../x", "."] {
+            let config: Config = toml::from_str(&format!("[defaults]\npackages_dir = \"{bad}\"\n"))
+                .expect("from_str should succeed");
+            assert!(config.validate().is_err(), "{bad:?} should be rejected");
+        }
     }
 
     #[test]
