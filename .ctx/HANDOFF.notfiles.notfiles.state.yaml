@@ -1,10 +1,18 @@
-updated: 2026-04-17
-branch: main
-build: clean
-tests: passing
-notes: Added notnet crate with YubikeySource and threaded Tailscale into notstrap
+updated: 20261223.221503
+branch: feature/notinsights
+build: unknown
+tests: unknown
+notes: Merged the archived develop line and applied the review fixes; local cargo gates are blocked, so CI is the first compile.
 touched_files:
-  - .ctx/HANDOFF.notfiles.notfiles.yaml
+  - AGENTS.md
+  - CLAUDE.md
+  - Cargo.lock
   - Cargo.toml
-  - crates/notnet/src/lib.rs
-  - crates/notstrap/src/lib.rs
+  - Justfile
+  - cliff.toml
+  - crates/notfiles-cli/Cargo.toml
+  - crates/notfiles-cli/src/main.rs
+  - crates/notfiles/Cargo.toml
+  - crates/notfiles/src/cli.rs
+  - scripts/preflight.nu
+  - tests/integration/Cargo.toml
