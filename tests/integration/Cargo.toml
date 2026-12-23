@@ -24,7 +24,7 @@ cargo_metadata = "0.18"
 x25519-dalek = { version = "2", features = ["static_secrets"] }
 notcore = { workspace = true } #unified
 notfiles = { workspace = true } #unified
-nothhooks  = { path = "../../crates/nothhooks" }
+nothooks  = { path = "../../crates/nothooks" }
 notsecrets = { workspace = true } #unified
 notstrap  = { path = "../../crates/notstrap" }
 tempfile  = { workspace = true }

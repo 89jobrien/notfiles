@@ -15,7 +15,7 @@ ci:
     cargo nextest run --workspace
 
 install:
-    cargo install --path crates/notfiles --root "${HOME}/.local" --force
+    cargo install --path crates/notfiles-cli --root "${HOME}/.local" --force
 
 install-hooks:
     #!/usr/bin/env sh

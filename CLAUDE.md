@@ -10,7 +10,7 @@ A modern dotfiles manager written in Rust — a pure Rust alternative to GNU Sto
 
 ```bash
 cargo build                        # build all workspace crates
-cargo build -p notfiles            # build just the notfiles binary
+cargo build -p notfiles-cli        # build the notfiles binary
 cargo test                         # run all tests across workspace
 cargo test -p notcore              # test notcore only
 cargo test -p notfiles             # test notfiles only
@@ -22,32 +22,33 @@ cargo fmt --check                  # check formatting
 
 ## Workspace Structure
 
-This is a Cargo workspace with 10 crates under `crates/`.
+This is a Cargo workspace with 11 crates under `crates/`.
 
 **Each crate has its own `CLAUDE.md`** with the detail you need when editing
 inside it — invariants, gotchas, and scoped test commands. This file stays a
 map plus the rules that cross crate boundaries. When working in a crate, read
 `crates/<crate>/CLAUDE.md` first.
 
-| Crate        | Purpose                                                                    |
-| ------------ | -------------------------------------------------------------------------- |
-| `notcore`    | Shared types: `Config`, `NotfilesError`, `Reporter`, `LinkEvent`,          |
-|              | `expand_tilde`, `suggest_package`, `HookPhase`, `HookSpec`, `Report`       |
-| `notfiles`     | Dotfiles linker — lib only. CLI types live in `src/cli.rs`; subcommand  |
-|                | logic in `linker`/`package`/`status`/`which`. No `notstrap` dependency. |
-| `notfiles-cli` | Installs as the `notfiles` binary. Depends on `notfiles` + `notstrap`,  |
-|                | dispatches every `notfiles` subcommand including `bootstrap`.           |
-| `notsecrets` | Multi-provider secret resolution (`SecretResolver`), age encryption/       |
-|              | decryption, identity management                                            |
-| `nothooks`   | Nushell hook runner with dot/setup phases and state persistence            |
-| `notnet`     | Tailnet presence — `ensure_connected`, auth key via env/YubiKey PIV/prompt |
-| `notstrap`   | New-machine bootstrap orchestrator — ties all crates together              |
-| `notgraph`   | Dependency/import graph for Rust files — HTML/MD/JSON/Mermaid output,      |
-|              | heatmap, cycle detection                                                   |
-| `nottools`   | Tool reconciliation: declared (mise, Brewfile) vs installed, alias targets |
-|              | and undeclared `cargo install` crates; backs `notfiles doctor`             |
-| `notforge`   | Gitea lifecycle + repo provisioning. Scaffolded: ports and config are      |
-|              | defined, the binary is a stub and most impls are unwritten                 |
+| Crate          | Purpose                                                                    |
+| -------------- | -------------------------------------------------------------------------- |
+| `notcore`      | Shared types: `Config`, `NotfilesError`, `Reporter`, `LinkEvent`,          |
+|                | `expand_tilde`, `suggest_package`, `HookPhase`, `HookSpec`, `Report`       |
+| `notfiles`     | Dotfiles linker — lib only. CLI types live in `src/cli.rs`; subcommand     |
+|                | logic in `linker`/`package`/`status`/`which`. No `notstrap` dependency.    |
+| `notfiles-cli` | Installs as the `notfiles` binary. Depends on `notfiles` + `notstrap`,     |
+|                | dispatches every `notfiles` subcommand including `bootstrap`.              |
+| `notsecrets`   | Multi-provider secret resolution (`SecretResolver`), age encryption/       |
+|                | decryption, identity management                                            |
+| `nothooks`     | Nushell hook runner with dot/setup phases and state persistence            |
+| `notnet`       | Tailnet presence — `ensure_connected`, auth key via env/YubiKey PIV/prompt |
+| `notstrap`     | New-machine bootstrap orchestrator — ties all crates together              |
+| `notgraph`     | Dependency/import graph for Rust files — HTML/MD/JSON/Mermaid output,      |
+|                | heatmap, cycle detection                                                   |
+| `nottools`     | Tool reconciliation: declared (mise, Brewfile) vs installed, alias targets |
+|                | and undeclared `cargo install` crates; backs `notfiles doctor`             |
+| `notforge`     | Gitea lifecycle + repo provisioning. Scaffolded: ports and config are      |
+|                | defined, the binary is a stub and most impls are unwritten                 |
+| `notinsights`  | Vector telemetry aggregation and the `/insights` HTML report renderer      |
 
 ### Crate dependency boundaries
 
@@ -68,8 +69,8 @@ their edges are _not_ CI-enforced. Hold them to the same rule by hand.
 `unlink`, `status`, `check`, `diff`, `adopt`, `which`, `detect`,
 `completions`, with global `--dry-run`, `--verbose`, `--json`, `--dir`.
 
-Ten subcommands: `init`, `link`, `unlink`, `status`, `check`, `diff`,
-`adopt`, `which`, `doctor`, `completions`, `bootstrap`. Global flags: `--dry-run`,
+Twelve subcommands: `init`, `link`, `unlink`, `status`, `check`, `diff`,
+`adopt`, `which`, `doctor`, `completions`, `bootstrap`, `detect`. Global flags: `--dry-run`,
 `--verbose`, `--json`.
 CLI parsing in `crates/notfiles/src/cli.rs`; dispatch in `crates/notfiles-cli/src/main.rs`.
 

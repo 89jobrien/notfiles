@@ -121,12 +121,6 @@ pub enum Command {
         files: Vec<String>,
     },
 
-    /// Reverse lookup: find which package/source a managed path came from
-    Which {
-        /// Target path to resolve (e.g. ~/.gitconfig)
-        path: PathBuf,
-    },
-
     /// Bootstrap a new machine: clone dotfiles, resolve secrets, link, run hooks
     Bootstrap {
         /// Path to notstrap.toml config

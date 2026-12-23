@@ -120,7 +120,7 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
         run: |
-          cargo build --release -p notfiles -p nothooks -p notstrap -p notgraph
+          cargo build --release -p notfiles-cli -p nothooks -p notstrap -p notgraph
           mkdir -p dist/notfiles-v$VERSION-linux-x86_64
           cp target/release/notfiles dist/notfiles-v$VERSION-linux-x86_64/
           cp target/release/nothooks dist/notfiles-v$VERSION-linux-x86_64/

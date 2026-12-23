@@ -24,6 +24,7 @@ thiserror        = { workspace = true }
 toml             = { workspace = true }
 x25519-dalek     = { version = "2", features = ["static_secrets"] }
 yubikey          = { version = "0.8", optional = true }
+zeroize          = "1"
 
 [features]
 default = []

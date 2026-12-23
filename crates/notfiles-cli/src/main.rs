@@ -1,6 +1,7 @@
 use anyhow::{Context, Result};
 use clap::{CommandFactory, Parser};
 use std::fs;
+use std::io::IsTerminal;
 
 use notcore::Config;
 use notcore::reporter::Reporter;
@@ -27,6 +28,16 @@ fn main() -> Result<()> {
         dotfiles,
     } = cli.command
     {
+        if cli.dry_run {
+            anyhow::bail!("`notfiles bootstrap` does not support --dry-run");
+        }
+        // No prompts without a terminal either: bootstrap stays scriptable.
+        let interactive = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+        let prompter: Option<Box<dyn notstrap::prompt::Prompter>> = if interactive {
+            Some(Box::new(notstrap::prompt::LinePrompter::stdio()))
+        } else {
+            None
+        };
         let opts = notstrap::BootstrapOptions {
             config,
             force,
@@ -34,6 +45,10 @@ fn main() -> Result<()> {
             dotfiles,
             tailscale: None,
             check_prereqs: Some(Box::new(notstrap::prereqs::check_prerequisites)),
+            reconcile_tools: Some(Box::new(notstrap::tools::reconcile_system)),
+            git: Box::new(notstrap::repo::SystemGit),
+            prompter,
+            assume_yes: false,
             secrets_config: None,
         };
         let report = notstrap::run(opts)?;
@@ -277,7 +292,7 @@ fn main() -> Result<()> {
         }
         Command::Which { path } => {
             let fs = &adapters::FileStoreImpl;
-            let config = Config::load(&dotfiles_dir)?;
+            let config = Config::load_from(&config_path)?;
             let state = State::load(&dotfiles_dir, fs)?;
             let cwd = std::env::current_dir()
                 .with_context(|| "cannot determine current directory".to_string())?;
@@ -294,7 +309,14 @@ fn main() -> Result<()> {
             }
         }
         Command::Doctor { fix, adopt } => {
-            if cmd_doctor(&dotfiles_dir, fix, adopt, cli.dry_run, cli.json)? {
+            if cmd_doctor(
+                &dotfiles_dir,
+                &config_path,
+                fix,
+                adopt,
+                cli.dry_run,
+                cli.json,
+            )? {
                 std::process::exit(1);
             }
         }
@@ -315,22 +337,6 @@ fn main() -> Result<()> {
                 }
             }
         }
-        Command::Which { path } => {
-            let fs = &adapters::FileStoreImpl;
-            let state = State::load(&dotfiles_dir, fs)?;
-            match notfiles::which::locate(&path, &dotfiles_dir, &state, fs) {
-                Some(result) => {
-                    if cli.json {
-                        notfiles::which::print_which_json(&result);
-                    } else {
-                        notfiles::which::print_which(&result);
-                    }
-                }
-                None => {
-                    anyhow::bail!("{} is not managed by notfiles", path.display());
-                }
-            }
-        }
     }
 
     Ok(())
@@ -339,6 +345,7 @@ fn main() -> Result<()> {
 /// Run the tool and alias doctor. Returns true when missing alias targets remain.
 fn cmd_doctor(
     dotfiles_dir: &std::path::Path,
+    config_path: &std::path::Path,
     fix: bool,
     adopt: bool,
     dry_run: bool,
@@ -348,7 +355,7 @@ fn cmd_doctor(
     use nottools::{DoctorConfig, Fs};
 
     let fs = SystemFs;
-    let toml_text = fs.read_to_string(&dotfiles_dir.join("notfiles.toml"))?;
+    let toml_text = fs.read_to_string(config_path)?;
     let cfg = DoctorConfig::parse(&toml_text)?
         .context("notfiles.toml has no [doctor] table (set mise, brewfiles, alias_files)")?;
     let home = std::env::var("HOME")

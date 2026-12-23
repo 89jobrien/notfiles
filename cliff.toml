@@ -36,7 +36,9 @@ footer = """
                 {{ self::remote_url() }}/compare/{{ release.previous.version }}...{{ release.version }}
         {% endif -%}
     {% else -%}
-        [unreleased]: {{ self::remote_url() }}/compare/{{ release.previous.version }}...HEAD
+        {% if release.previous.version -%}
+            [unreleased]: {{ self::remote_url() }}/compare/{{ release.previous.version }}...HEAD
+        {% endif -%}
     {% endif -%}
 {% endfor %}
 
@@ -65,10 +67,6 @@ topo_order               = false
 topo_order_commits       = true
 sort_commits             = "oldest"
 recurse_submodules       = false
-
-commit_preprocessors = [
-    { pattern = '\((\w+\s)?#([0-9]+)\)', replace = "([#${2}](<REPO>/issues/${2}))" },
-]
 
 commit_parsers = [
     { message = "^feat",                   group = "Features"          },
